@@ -1,0 +1,49 @@
+# Análisis de SonarQube Cloud CON cobertura de pruebas (parte de Darwin).
+# Va en tu copia (fork) del repositorio, en la ruta: .github/workflows/sonar-cobertura.yml
+# Antes de subirlo: 1) desactiva el análisis automático en tu proyecto de Sonar
+#                   2) crea el secreto SONAR_TOKEN en tu fork (Settings > Secrets and variables > Actions)
+#                   3) sube el archivo sonar-project.properties a la raíz del fork
+name: sonar-cobertura
+
+on:
+  workflow_dispatch:        # permite ejecutarlo a mano desde la pestaña Actions
+  push:
+    branches: [main]
+
+jobs:
+  sonar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar dependencias de la API
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter "@aquadam/api..." --filter "@aquadam/contracts"
+
+      - name: Compilar contratos compartidos
+        run: pnpm --filter @aquadam/contracts build
+
+      - name: Ejecutar pruebas de la API y generar cobertura (lcov)
+        working-directory: apps/api
+        run: |
+          mkdir -p coverage
+          node --import tsx --test --experimental-test-coverage \
+            --test-coverage-include="src/**/*.ts" \
+            --test-coverage-exclude="src/**/__tests__/**" \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \
+            "src/**/__tests__/{domain,application}/**/*.test.ts"
+          # Sonar necesita rutas desde la raíz del repositorio
+          sed -i 's#^SF:src/#SF:apps/api/src/#' coverage/lcov.info
+
+      - name: Análisis de SonarQube Cloud
+        uses: SonarSource/sonarqube-scan-action@v7
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
